@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Admin · Truquinho Merge</title>
+<style>
+:root{--bg:#0b1f17;--card:#12301f;--text:#f4efe3;--muted:#b9cbbf;--gold:#ffd166;--red:#ff6b6b;--green:#5fd38d}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,sans-serif;padding:18px;max-width:520px;margin:auto}
+h1{font-size:20px;margin:6px 0 14px}.card{background:var(--card);border:1px solid #ffffff22;border-radius:14px;padding:14px;margin-bottom:12px}
+input{width:100%;padding:12px;border-radius:10px;border:1px solid #ffffff33;background:#0b1a12;color:var(--text);font-size:16px}
+button{border:0;border-radius:10px;padding:12px 14px;font-weight:800;font-size:15px;cursor:pointer;font-family:inherit}
+.ok{background:var(--green);color:#052b12}.no{background:#ffffff18;color:var(--text)}.gold{background:var(--gold);color:#2b1d00;width:100%;margin-top:8px}
+.row{display:flex;gap:8px;margin-top:10px}.row button{flex:1}.muted{color:var(--muted);font-size:13px}.who{font-size:18px;font-weight:800}
+.hl{outline:2px solid var(--gold)}#msg{min-height:20px;margin:8px 0;font-size:14px}.bad{color:var(--red)}.good{color:var(--green)}
+</style>
+</head>
+<body>
+<h1>🎄 Truquinho Merge · Pedidos de Pix</h1>
+<div class="card" id="login">
+  <div class="muted">Senha de administrador (a que você definiu no SQL)</div>
+  <input id="pass" type="password" autocomplete="current-password" placeholder="Senha">
+  <button class="gold" id="enter">Entrar</button>
+</div>
+<div id="msg"></div>
+<div id="list"></div>
+<div class="muted" id="foot" hidden>Atualiza sozinho a cada 10 s. Aprove só depois de conferir o Pix no seu banco.</div>
+<script>
+const SUPABASE_URL='https://yqiccbsrrwhevrgosduc.supabase.co';
+const SUPABASE_ANON_KEY='sb_publishable_6E-UsLDsTO4mkMoQsOqsQg_ae4NcX1E';
+const $=id=>document.getElementById(id);
+const H=x=>Object.assign({apikey:SUPABASE_ANON_KEY},SUPABASE_ANON_KEY.startsWith('eyJ')?{Authorization:'Bearer '+SUPABASE_ANON_KEY}:{},x||{});
+const focusId=new URLSearchParams(location.search).get('id');
+let pass='';try{pass=localStorage.getItem('fmAdminPass')||''}catch(e){}
+let timer=null;
+function say(t,cls){const m=$('msg');m.textContent=t||'';m.className=cls||''}
+async function rpc(name,body){
+  const r=await fetch(SUPABASE_URL+'/rest/v1/rpc/'+name,{method:'POST',headers:H({'Content-Type':'application/json'}),body:JSON.stringify(body)});
+  const txt=await r.text();let j=null;try{j=JSON.parse(txt)}catch(e){}
+  if(!r.ok)throw new Error((j&&j.message)||('HTTP '+r.status));
+  return j;
+}
+async function login(p){
+  say('Verificando…');
+  try{
+    const ok=await rpc('admin_check',{pass:p});
+    if(!ok){say('Senha incorreta.','bad');return false}
+    pass=p;try{localStorage.setItem('fmAdminPass',p)}catch(e){}
+    $('login').hidden=true;$('foot').hidden=false;say('');load();clearInterval(timer);timer=setInterval(load,10000);return true;
+  }catch(e){say('Erro: '+e.message+' (você rodou o atualizar-v38.sql?)','bad');return false}
+}
+$('enter').onclick=()=>login($('pass').value);
+$('pass').addEventListener('keydown',e=>{if(e.key==='Enter')login($('pass').value)});
+function ago(iso){const s=Math.max(0,(Date.now()-new Date(iso))/1000);return s<90?'agora há pouco':s<3600?Math.round(s/60)+' min atrás':s<86400?Math.round(s/3600)+' h atrás':Math.round(s/86400)+' d atrás'}
+async function load(){
+  try{
+    const r=await fetch(SUPABASE_URL+'/rest/v1/continue_requests?select=id,player,score,status,created_at&order=created_at.desc&limit=30',{headers:H(),cache:'no-store'});
+    if(!r.ok)throw new Error('HTTP '+r.status);
+    render(await r.json());
+  }catch(e){say('Não consegui carregar: '+e.message,'bad')}
+}
+function render(rows){
+  const box=$('list');box.textContent='';
+  const pend=rows.filter(x=>x.status==='pending'),done=rows.filter(x=>x.status!=='pending').slice(0,6);
+  if(!pend.length){const d=document.createElement('div');d.className='card muted';d.textContent='Nenhum pedido pendente. 🎅';box.appendChild(d)}
+  for(const x of pend)box.appendChild(card(x,true));
+  if(done.length){const h=document.createElement('div');h.className='muted';h.style.margin='14px 0 6px';h.textContent='Últimos já decididos';box.appendChild(h);for(const x of done)box.appendChild(card(x,false))}
+}
+function card(x,actions){
+  const c=document.createElement('div');c.className='card'+(x.id===focusId?' hl':'');
+  const w=document.createElement('div');w.className='who';w.textContent=x.player+' · '+Number(x.score).toLocaleString('pt-BR')+' pts';
+  const m=document.createElement('div');m.className='muted';m.textContent=ago(x.created_at)+(actions?'':' · '+(x.status==='approved'?'✅ liberado':'❌ recusado'));
+  c.append(w,m);
+  if(actions){
+    const row=document.createElement('div');row.className='row';
+    const a=document.createElement('button');a.className='ok';a.textContent='✅ Aprovar';a.onclick=()=>decide(x,'approved',a,row);
+    const n=document.createElement('button');n.className='no';n.textContent='❌ Recusar';n.onclick=()=>decide(x,'rejected',n,row);
+    row.append(a,n);c.appendChild(row);
+  }
+  return c;
+}
+async function decide(x,decision,btn,row){
+  if(decision==='approved'&&!confirm('Você conferiu o Pix de '+x.player+' no banco?'))return;
+  row.querySelectorAll('button').forEach(b=>b.disabled=true);
+  try{await rpc('decide_continue',{req_id:x.id,pass,decision});say((decision==='approved'?'Liberado: ':'Recusado: ')+x.player,'good');load()}
+  catch(e){say('Erro: '+e.message,'bad');row.querySelectorAll('button').forEach(b=>b.disabled=false)}
+}
+if(pass)login(pass).then(ok=>{if(!ok)$('login').hidden=false});
+</script>
+</body>
+</html>
